@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stripWikitext } from '../src/sources/hebrew.js';
 import { telegramCaption, discordEmbed, plainBody } from '../src/format.js';
-import { nextRunAt, parseTime, minutesFromSendTime } from '../src/scheduler.js';
+import { nextRunAt, parseTime, minutesUntilSendTime } from '../src/scheduler.js';
 import { redact } from '../src/http.js';
 
 const fact = {
@@ -70,18 +70,36 @@ test('המתזמן מחשב את ההרצה הבאה', () => {
   assert.throws(() => parseTime('8am'));
 });
 
-test('השומר מזהה את חלון השליחה (DST ב-GitHub Actions)', () => {
-  const at = (hhmm) => new Date(`2026-08-18T${hhmm}:00`);
-  const w = 55;
+test('השומר מדלג על ריצה מוקדמת ושולח בריצה שבזמן', () => {
+  const at = (hhmm) => new Date(`2026-12-15T${hhmm}:00`);
+  const grace = 5;
+  const early = (hhmm) => minutesUntilSendTime('08:00', at(hhmm)) > grace;
 
-  // קיץ: cron של 05:00 UTC = 08:00 בישראל -> שולח
-  assert.ok(minutesFromSendTime('08:00', at('08:00')) <= w);
-  // עיכוב רגיל של GitHub Actions -> עדיין שולח
-  assert.ok(minutesFromSendTime('08:00', at('08:35')) <= w);
-  // ההרצה השנייה (06:00 UTC = 09:00 בקיץ) -> מדלג
-  assert.ok(minutesFromSendTime('08:00', at('09:00')) > w);
-  // חורף: 05:00 UTC = 07:00 -> מדלג, 06:00 UTC = 08:00 -> שולח
-  assert.ok(minutesFromSendTime('08:00', at('07:00')) > w);
-  // מרחק מעגלי: חצות קרוב ל-00:30
-  assert.equal(minutesFromSendTime('00:30', at('23:50')), 40);
+  // התרחיש שנכשל בפועל: בשעון חורף GitHub איחר ב-6 דקות,
+  // ריצת 05:00 UTC נפלה על 07:06 מקומי והחלון הישן של 55 דקות נתן לה לעבור.
+  assert.equal(early('07:06'), true, 'ריצה של 07:06 חייבת לדלג');
+  assert.equal(early('07:00'), true);
+  assert.equal(early('07:54'), true, 'גם 6 דקות לפני הזמן עדיין מוקדם מדי');
+
+  // הריצה שבזמן שולחת, גם עם האיחור הרגיל של GitHub
+  assert.equal(early('08:00'), false);
+  assert.equal(early('08:13'), false);
+  assert.equal(early('08:45'), false, 'איחור גדול לא אמור לבטל שליחה');
+
+  // דקות החסד סופגות הקדמה קטנה של השעון
+  assert.equal(early('07:58'), false);
+
+  // קיץ: 05:00 UTC = 08:00 מקומי -> שולח; 06:00 UTC = 09:00 -> כבר אחרי,
+  // ולכן מה שחוסם את השנייה הוא מנעול "כבר נשלח היום" ולא השעה
+  assert.equal(early('09:00'), false);
+});
+
+test('"כבר נשלח היום" נקבע לפי התאריך המקומי', () => {
+  const localDay = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  // שתי הריצות של אותו בוקר נופלות על אותו יום מקומי -> השנייה נחסמת
+  assert.equal(localDay(new Date('2026-12-15T07:06:00')), localDay(new Date('2026-12-15T08:13:00')));
+  // יום המחרת הוא יום אחר -> נשלח שוב
+  assert.notEqual(localDay(new Date('2026-12-15T08:13:00')), localDay(new Date('2026-12-16T08:13:00')));
 });

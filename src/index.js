@@ -2,10 +2,10 @@
 import { config, assertHasTarget } from './config.js';
 import { pickFact } from './fact.js';
 import { consolePreview } from './format.js';
-import { remember } from './history-log.js';
+import { remember, todaysSend } from './history-log.js';
 import * as telegram from './senders/telegram.js';
 import * as discord from './senders/discord.js';
-import { startDailySchedule, minutesFromSendTime } from './scheduler.js';
+import { startDailySchedule, minutesUntilSendTime } from './scheduler.js';
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -78,7 +78,8 @@ const HELP = `
   --lang=he|en|...    שפה (ברירת מחדל: ${config.lang})
   --category=events|births|deaths
   --only=telegram|discord   שליחה ליעד אחד בלבד
-  --guard-time[=דקות]       שולח רק אם השעה המקומית קרובה ל-SEND_TIME (ל-cron ב-UTC)
+  --guard-time[=דקות]       הודעה אחת ביום בלבד, ולא לפני SEND_TIME המקומי.
+                            הערך הוא דקות חסד להקדמה (ברירת מחדל 5)
 `;
 
 try {
@@ -90,13 +91,25 @@ try {
     if (config.discord.enabled) console.log('✅ Discord: webhook מוגדר');
     console.log(`ℹ️  שפה: ${config.lang} | שעת שליחה: ${config.sendTime} | אזור זמן: ${config.timezone} (${new Date().toLocaleString()})`);
   } else if (args.now || args.send) {
-    // --guard-time: שולח רק אם השעה המקומית קרובה ל-SEND_TIME.
-    // נועד ל-cron של GitHub Actions, שרץ ב-UTC ולא מכיר שעון קיץ.
-    const window = Number(args['guard-time'] === true ? 55 : args['guard-time']);
-    if (args['guard-time'] && minutesFromSendTime(config.sendTime) > window) {
+    // --guard-time: הודעה אחת ביום, בשעה המקומית הנכונה.
+    // ה-cron של GitHub Actions רץ ב-UTC ולא מכיר שעון קיץ, ולכן ה-workflow
+    // רץ פעמיים. שתי בדיקות מבטיחות שרק אחת מהן תשלח:
+    //   1. מוקדם מדי  -> מדלג (הריצה המאוחרת יותר היא הנכונה)
+    //   2. כבר נשלח היום -> מדלג (גם אם שתי הריצות אחרי שעת השליחה)
+    const grace = Number(args['guard-time'] === true ? 5 : args['guard-time']);
+    const already = args['guard-time'] ? todaysSend() : null;
+    const minutesLeft = minutesUntilSendTime(config.sendTime);
+
+    if (already) {
+      console.log(
+        `⏭️  מדלג: כבר נשלחה היום הודעה ב-${new Date(already.sentAt).toLocaleTimeString()} ` +
+          `(${already.title}). הודעה אחת ביום.`
+      );
+    } else if (args['guard-time'] && minutesLeft > grace) {
       console.log(
         `⏭️  מדלג: השעה כעת ${new Date().toLocaleTimeString()} (${config.timezone}), ` +
-          `שעת השליחה היא ${config.sendTime}. ההרצה השנייה של היום תשלח.`
+          `מוקדם ב-${Math.round(minutesLeft)} דקות משעת השליחה ${config.sendTime}. ` +
+          `ההרצה הבאה של היום תשלח.`
       );
     } else {
       await sendOnce();

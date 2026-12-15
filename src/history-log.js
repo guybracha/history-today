@@ -23,6 +23,20 @@ function save(entries) {
   writeFileSync(FILE, JSON.stringify(entries, null, 2), 'utf8');
 }
 
+/** תאריך מקומי בפורמט YYYY-MM-DD (לפי TZ שהוגדר) */
+const localDay = (d) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * הרשומה של השליחה שכבר בוצעה היום, או null.
+ * זהו המנעול שמבטיח הודעה אחת ביום: ה-workflow רץ פעמיים (בגלל שעון קיץ),
+ * והריצה השנייה מזהה שכבר נשלח היום ומדלגת.
+ */
+export function todaysSend(now = new Date()) {
+  const today = localDay(now);
+  return load().find((e) => e.sentAt && localDay(new Date(e.sentAt)) === today) || null;
+}
+
 /** מפתחות שנשלחו בטווח NO_REPEAT_DAYS האחרונים */
 export function recentKeys() {
   const cutoff = Date.now() - config.noRepeatDays * 864e5;

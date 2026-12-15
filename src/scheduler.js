@@ -33,14 +33,19 @@ export function startDailySchedule(hhmm, job) {
 }
 
 /**
- * המרחק בדקות בין "עכשיו" לשעת השליחה (מרחק מעגלי, מקסימום 720).
+ * כמה דקות נותרו היום עד שעת השליחה. ערך שלילי = השעה כבר עברה.
+ *
  * משמש את --guard-time: ה-cron של GitHub Actions רץ ב-UTC ולא מכיר שעון קיץ,
- * ולכן מריצים אותו בשתי שעות אפשריות ורק זו שנופלת על השעה המקומית הנכונה שולחת.
+ * ולכן ה-workflow רץ בשתי שעות אפשריות. ריצה שמתרחשת *לפני* השעה המקומית
+ * מדלגת, וריצה בשעה או אחריה שולחת - בתנאי שלא נשלח כבר היום (ראו todaysSend).
+ *
+ * בכוונה אין כאן "חלון" סימטרי: חלון של 55 דקות מול מרווח של 60 דקות בין
+ * הריצות השאיר מרווח ביטחון של 5 דקות בלבד, ו-GitHub מאחר באופן קבוע
+ * ב-6-9 דקות - מה שגרם לשתי הריצות לעבור את הבדיקה בשעון חורף.
  */
-export function minutesFromSendTime(hhmm, now = new Date()) {
+export function minutesUntilSendTime(hhmm, now = new Date()) {
   const { hours, minutes } = parseTime(hhmm);
   const target = new Date(now);
   target.setHours(hours, minutes, 0, 0);
-  const diff = Math.abs(now - target) / 60000;
-  return Math.min(diff, 1440 - diff);
+  return (target - now) / 60000;
 }
